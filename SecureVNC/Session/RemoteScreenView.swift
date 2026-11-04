@@ -20,7 +20,9 @@ final class RemoteScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     private var cursorHotspot = CGPoint.zero
     private var cursorSize = CGSize(width: 16, height: 16)
     private var hasCursorShape = false
-    private var scrollRemainder: CGFloat = 0
+    private var scrollRemainder = CGPoint.zero
+    private var scrollMomentum = CGPoint.zero
+    private var lastTickTime: CFTimeInterval = 0
     private var lastDragPoint = CGPoint.zero
     private var sticky: Set<UInt32> = []
     private lazy var keyBar = KeyBar { [weak self] in self?.barKey($0) }
@@ -67,6 +69,7 @@ final class RemoteScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     fileprivate func tick() {
+        coastScroll()
         guard let client, let (changed, resized) = dirty.take(), changed else { return }
         if resized {
             fbSize = CGSize(width: max(client.framebuffer.width, 1), height: max(client.framebuffer.height, 1))
@@ -186,6 +189,7 @@ final class RemoteScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     @objc private func onTap(_ g: UITapGestureRecognizer) {
+        scrollMomentum = .zero
         if !trackpadMode { pointer = fbPoint(g.location(in: self)) }
         click(.left)
     }
@@ -196,6 +200,7 @@ final class RemoteScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     @objc private func onPan(_ g: UIPanGestureRecognizer) {
+        scrollMomentum = .zero
         let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
         if trackpadMode {
@@ -213,17 +218,47 @@ final class RemoteScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     @objc private func onScroll(_ g: UIPanGestureRecognizer) {
-        if g.state == .began {
-            scrollRemainder = 0
+        switch g.state {
+        case .began:
+            scrollMomentum = .zero
+            scrollRemainder = .zero
             if !trackpadMode { pointer = fbPoint(g.location(in: self)); sendPointer() }
+        case .ended:
+            let v = g.velocity(in: self)
+            scrollMomentum = v.magnitude > 200 ? v : .zero
+            lastTickTime = CACurrentMediaTime()
+        default: break
         }
-        scrollRemainder += g.translation(in: self).y
+        let t = g.translation(in: self)
         g.setTranslation(.zero, in: self)
-        let step: CGFloat = 14
-        while abs(scrollRemainder) >= step {
-            click(scrollRemainder > 0 ? .scrollUp : .scrollDown)
-            scrollRemainder -= scrollRemainder > 0 ? step : -step
+        let gain = 1 + min(g.velocity(in: self).magnitude / 600, 4)
+        scrollBy(CGPoint(x: t.x * gain, y: t.y * gain))
+    }
+
+    private func scrollBy(_ d: CGPoint) {
+        let step: CGFloat = 4
+        scrollRemainder.x += d.x
+        scrollRemainder.y += d.y
+        while abs(scrollRemainder.y) >= step {
+            click(scrollRemainder.y > 0 ? .scrollUp : .scrollDown)
+            scrollRemainder.y -= scrollRemainder.y > 0 ? step : -step
         }
+        while abs(scrollRemainder.x) >= step {
+            click(scrollRemainder.x > 0 ? .scrollLeft : .scrollRight)
+            scrollRemainder.x -= scrollRemainder.x > 0 ? step : -step
+        }
+    }
+
+    /// Keeps scrolling after a flick, decaying like iOS inertia.
+    private func coastScroll() {
+        guard scrollMomentum != .zero else { return }
+        let now = CACurrentMediaTime()
+        let dt = min(now - lastTickTime, 0.05)
+        lastTickTime = now
+        scrollBy(CGPoint(x: scrollMomentum.x * dt, y: scrollMomentum.y * dt))
+        let decay = CGFloat(pow(0.04, dt))
+        scrollMomentum = CGPoint(x: scrollMomentum.x * decay, y: scrollMomentum.y * decay)
+        if scrollMomentum.magnitude < 60 { scrollMomentum = .zero }
     }
 
     @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
