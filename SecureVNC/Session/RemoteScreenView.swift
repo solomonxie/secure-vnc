@@ -156,10 +156,17 @@ final class RemoteScreenView: UIView, UIKeyInput, UIGestureRecognizerDelegate {
     }
 
     private func click(_ button: MouseButton) {
+        let mods = Array(sticky)
+        for m in mods { client?.key(m, down: true) }
         buttons |= button.rawValue
         sendPointer()
         buttons &= ~button.rawValue
         sendPointer()
+        for m in mods.reversed() { client?.key(m, down: false) }
+        if !mods.isEmpty {
+            sticky.removeAll()
+            keyBar.highlight(sticky)
+        }
     }
 
     // MARK: Gestures
@@ -455,7 +462,7 @@ final class KeyBar: UIInputView {
         allowsSelfSizing = true
         let items: [(String, Key)] = [
             ("esc", .key(KeySym.escape)), ("tab", .key(KeySym.tab)),
-            ("⌃", .modifier(KeySym.control)), ("⌥", .modifier(KeySym.option)), ("⌘", .modifier(KeySym.command)),
+            ("shift", .modifier(KeySym.shift)), ("ctrl", .modifier(KeySym.control)), ("opt", .modifier(KeySym.option)), ("cmd⌘", .modifier(KeySym.command)),
             ("←", .key(KeySym.left)), ("↑", .key(KeySym.up)), ("↓", .key(KeySym.down)), ("→", .key(KeySym.right)),
         ]
         let stack = UIStackView()
@@ -467,7 +474,12 @@ final class KeyBar: UIInputView {
             config.title = title
             config.cornerStyle = .medium
             config.contentInsets = .zero
+            config.titleLineBreakMode = .byClipping
+            config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { $0.merging(AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .medium)])) }
             let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onKey(key) })
+            button.titleLabel?.numberOfLines = 1
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.minimumScaleFactor = 0.7
             button.accessibilityLabel = Self.spokenName(title)
             if case .modifier(let sym) = key { modifierButtons[sym] = button }
             stack.addArrangedSubview(button)
@@ -492,6 +504,6 @@ final class KeyBar: UIInputView {
     }
 
     private static func spokenName(_ title: String) -> String {
-        ["⌃": "Control", "⌥": "Option", "⌘": "Command", "←": "Left", "↑": "Up", "↓": "Down", "→": "Right"][title] ?? title
+        ["shift": "Shift", "ctrl": "Control", "opt": "Option", "cmd⌘": "Command", "←": "Left", "↑": "Up", "↓": "Down", "→": "Right"][title] ?? title
     }
 }
