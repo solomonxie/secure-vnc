@@ -145,6 +145,25 @@ public struct LocalFiles: FileSystem {
         if move { try FileManager.default.moveItem(at: from, to: to) } else { try FileManager.default.copyItem(at: from, to: to) }
     }
 
+    public func upload(_ urls: [URL], into dir: String) async throws {
+        try writable(dir)
+        let folder = try url(dir)
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let base = url.lastPathComponent
+            let dot = base.lastIndex(of: ".").flatMap { $0 > base.startIndex ? $0 : nil }
+            let stem = dot.map { String(base[..<$0]) } ?? base, ext = dot.map { String(base[$0...]) } ?? ""
+            var dest = folder.appendingPathComponent(base)
+            var n = 1
+            while FileManager.default.fileExists(atPath: dest.path) {
+                dest = folder.appendingPathComponent(stem + (n == 1 ? " copy" : " copy \(n)") + ext)
+                n += 1
+            }
+            try FileManager.default.copyItem(at: url, to: dest)
+        }
+    }
+
     public func remove(_ paths: [String]) async throws {
         for path in paths { try removeItem(path) }
     }

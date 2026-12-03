@@ -144,6 +144,7 @@ struct DirectoryView: View {
     @State private var creatingFolder = false
     @State private var pendingDelete: [String] = []
     @State private var linking = false
+    @State private var uploading = false
 
     /// The local tree's top: the app's folders and linked drives, which can be unlinked but not changed.
     private var isPlaces: Bool { browser.isLocal && dir == "/" }
@@ -164,6 +165,12 @@ struct DirectoryView: View {
                     browser.jump(to: "/" + name)
                 } catch {
                     browser.error = error.localizedDescription
+                }
+            }
+            .fileImporter(isPresented: $uploading, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls): act { try await browser.files.upload(urls, into: dir) }
+                case .failure(let error): browser.error = error.localizedDescription
                 }
             }
             .refreshable { await load() }
@@ -309,6 +316,7 @@ struct DirectoryView: View {
                         Button("Paste \(clip.paths.count == 1 ? "1 item" : "\(clip.paths.count) items")",
                                systemImage: "doc.on.clipboard") { Task { await browser.paste(into: dir) } }
                     }
+                    Button("Upload Files…", systemImage: "square.and.arrow.up") { uploading = true }
                     Button("New Folder", systemImage: "folder.badge.plus") { newName = ""; creatingFolder = true }
                     Button("Open in Terminal", systemImage: "terminal") { openInTerminal(dir) }
                     Button("Copy Path", systemImage: "link") { UIPasteboard.general.string = dir }

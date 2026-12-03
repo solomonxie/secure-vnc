@@ -39,6 +39,8 @@ public protocol FileSystem: Sendable {
     func remove(_ paths: [String]) async throws
     func rename(_ path: String, to name: String) async throws
     func makeDirectory(_ path: String) async throws
+    /// Copies files from this device into `dir`, never overwriting.
+    func upload(_ urls: [URL], into dir: String) async throws
     /// The file on this device, without copying; nil when it lives elsewhere.
     func localURL(_ path: String) -> URL?
     /// A copy on this device, for previewing or sharing.
@@ -133,6 +135,23 @@ public struct RemoteFiles: FileSystem {
           if [ "$mode" = mv ]; then mv -- "$src" "$dest" || exit 1; else cp -R -- "$src" "$dest" || exit 1; fi
         done
         """#, [move ? "mv" : "cp", dir] + sources)
+    }
+
+    public func upload(_ urls: [URL], into dir: String) async throws {
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            try await run(#"""
+            dir=$1; base=$2; dest="$dir/$base"; n=1
+            while [ -e "$dest" ] || [ -L "$dest" ]; do
+              case "$base" in ?*.*) stem=${base%.*}; ext=.${base##*.};; *) stem=$base; ext=;; esac
+              [ $n -eq 1 ] && dest="$dir/$stem copy$ext" || dest="$dir/$stem copy $n$ext"
+              n=$((n + 1))
+            done
+            cat > "$dest"
+            """#, [dir, url.lastPathComponent], input: Array(data))
+        }
     }
 
     public func remove(_ paths: [String]) async throws { try await run(#"rm -rf -- "$@""#, paths) }
